@@ -1,9 +1,11 @@
 """Fixtures for Azure Storage Queue tests."""
 
-from collections.abc import Generator
+from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 import pytest
 
 from homeassistant.core import HomeAssistant
@@ -15,6 +17,27 @@ MOCK_CONFIG = {
     "queuename": "messages",
     "acctname": "test",
 }
+
+
+@pytest.fixture
+async def azure_queue_server(
+    socket_enabled: None,
+) -> AsyncGenerator[tuple[str, list[str]]]:
+    """Provide a local endpoint for real Azure SDK requests."""
+    requests: list[str] = []
+
+    async def get_properties(request: web.Request) -> web.Response:
+        requests.append(request.path_qs)
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_get("/{queue}", get_properties)
+    async with TestServer(app) as server:
+        connstring = (
+            "DefaultEndpointsProtocol=http;AccountName=test;AccountKey=YWJjZA==;"
+            f"QueueEndpoint={server.make_url('/')}"
+        )
+        yield connstring, requests
 
 
 @pytest.fixture

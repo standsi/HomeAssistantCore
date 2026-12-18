@@ -1,6 +1,7 @@
 """Config flow for the Azure Storage Queue integration."""
 
 from collections.abc import Mapping
+from functools import partial
 import logging
 from typing import Any
 
@@ -121,8 +122,12 @@ class ConfigFlow(ConfigFlow, domain=DOMAIN):
                 if not (queue_name := entry.data.get(queue_key)):
                     continue
                 try:
-                    client = QueueClient.from_connection_string(
-                        conn_str=user_input[CONNSTRING], queue_name=queue_name
+                    client = await self.hass.async_add_executor_job(
+                        partial(
+                            QueueClient.from_connection_string,
+                            conn_str=user_input[CONNSTRING],
+                            queue_name=queue_name,
+                        )
                     )
                 except ValueError:
                     errors["base"] = "invalid_auth"

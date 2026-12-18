@@ -1,5 +1,6 @@
 """Test the Azure Storage Queue config flow."""
 
+from threading import get_ident
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 from azure.core.exceptions import (
@@ -8,6 +9,7 @@ from azure.core.exceptions import (
     ResourceNotFoundError,
     ServiceRequestError,
 )
+from azure.storage.queue.aio import QueueClient
 import pytest
 
 from homeassistant import config_entries
@@ -19,6 +21,38 @@ from .conftest import MOCK_CONFIG
 from tests.common import MockConfigEntry
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
+
+
+async def test_reauth_client_construction_off_event_loop(
+    hass: HomeAssistant, azure_queue_server: tuple[str, list[str]]
+) -> None:
+    """Test reauthentication creates and uses the Azure client asynchronously."""
+    connstring, requests = azure_queue_server
+    entry = MockConfigEntry(domain="azure_storage_queue", data=MOCK_CONFIG)
+    entry.add_to_hass(hass)
+    result = await entry.start_reauth_flow(hass)
+    loop_thread = get_ident()
+    creation_threads: list[int] = []
+    create_client = QueueClient.from_connection_string
+
+    def create_on_thread(*, conn_str: str, queue_name: str) -> QueueClient:
+        creation_threads.append(get_ident())
+        return create_client(conn_str=conn_str, queue_name=queue_name)
+
+    with (
+        patch.object(QueueClient, "from_connection_string", new=create_on_thread),
+        patch.object(hass.config_entries, "async_reload", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"connstring": connstring}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert len(creation_threads) == 1
+    assert creation_threads[0] != loop_thread
+    assert requests == ["/messages?comp=metadata"]
 
 
 async def test_form(hass: HomeAssistant) -> None:

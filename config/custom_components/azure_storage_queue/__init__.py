@@ -1,6 +1,7 @@
 """The Azure Storage Queue integration."""
 
 from dataclasses import dataclass
+from functools import partial
 import logging
 
 # get the queue client
@@ -77,12 +78,17 @@ def _build_display_name(
     return f"{account_name}: {queue_part}"
 
 
-async def _async_create_queue_client(connstring: str, queue_name: str) -> QueueClient:
+async def _async_create_queue_client(
+    hass: HomeAssistant, connstring: str, queue_name: str
+) -> QueueClient:
     """Create a queue client and verify the queue is reachable."""
     try:
-        queue_client = QueueClient.from_connection_string(
-            conn_str=connstring,
-            queue_name=queue_name,
+        queue_client = await hass.async_add_executor_job(
+            partial(
+                QueueClient.from_connection_string,
+                conn_str=connstring,
+                queue_name=queue_name,
+            )
         )
     except ValueError as err:
         raise ConfigEntryError("Malformed Azure Storage connection string") from err
@@ -201,7 +207,9 @@ async def async_setup_entry(
     coordinator: AzureStorageQueueCoordinator | None = None
     platforms: list[Platform] = []
     if receive_queue_name:
-        queue_client = await _async_create_queue_client(connstring, receive_queue_name)
+        queue_client = await _async_create_queue_client(
+            hass, connstring, receive_queue_name
+        )
         coordinator = AzureStorageQueueCoordinator(hass, entry, queue_client)
         await coordinator.async_config_entry_first_refresh()
         platforms.append(Platform.SENSOR)
@@ -209,7 +217,7 @@ async def async_setup_entry(
     send_queue_client: QueueClient | None = None
     if send_queue_name:
         send_queue_client = await _async_create_queue_client(
-            connstring, send_queue_name
+            hass, connstring, send_queue_name
         )
 
     entry.runtime_data = AzureStorageQueueData(
