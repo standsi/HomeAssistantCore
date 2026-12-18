@@ -33,6 +33,10 @@ If Azure rejects a connection string during setup, Home Assistant prompts for a 
 The replacement must be able to access all queues configured in that entry. Other entries
 using the same storage account must be updated separately.
 
+New configurations are checked against Azure before they are saved. If an existing
+configuration refers to a nonexistent queue, select **Configure** on the integration
+entry to correct its queue names without removing the entry.
+
 ## Naming Behavior
 
 Default generated names are:

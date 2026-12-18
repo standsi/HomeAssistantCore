@@ -14,6 +14,13 @@
         "data": {
           "connstring": "Connection String"
         }
+      },
+      "reconfigure": {
+        "description": "Correct the configured queue names. The queues must exist and be accessible with the current connection string.",
+        "data": {
+          "queuename": "Receive queue name",
+          "send_queuename": "Send queue name"
+        }
       }
     },
     "error": {
