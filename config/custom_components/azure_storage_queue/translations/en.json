@@ -6,6 +6,7 @@
     "error": {
       "cannot_connect": "Failed to connect",
       "invalid_auth": "Invalid authentication",
+      "queue_not_found": "A configured queue was not found",
       "unknown": "Unexpected error",
       "no_queue_configured": "At least one of receive queue name or send queue name must be set",
       "same_queue_name": "Receive queue name and send queue name must be different",
@@ -18,6 +19,12 @@
           "connstring": "Connection String",
           "queuename": "Receive queue name",
           "send_queuename": "Send queue name"
+        }
+      },
+      "reauth_confirm": {
+        "description": "Enter a new connection string for the configured Azure Storage queues.",
+        "data": {
+          "connstring": "Connection String"
         }
       }
     }

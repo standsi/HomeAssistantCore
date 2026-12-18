@@ -27,6 +27,12 @@ is rejected during config flow with an error.
 If duplicate receive queue entries already exist from older configurations, setup logs a warning
 that either entry may consume messages.
 
+## Reauthentication
+
+If Azure rejects a connection string during setup, Home Assistant prompts for a replacement.
+The replacement must be able to access all queues configured in that entry. Other entries
+using the same storage account must be updated separately.
+
 ## Naming Behavior
 
 Default generated names are:

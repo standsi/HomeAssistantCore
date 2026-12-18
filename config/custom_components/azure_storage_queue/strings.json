@@ -8,11 +8,18 @@
           "queuename": "Receive queue name",
           "send_queuename": "Send queue name"
         }
+      },
+      "reauth_confirm": {
+        "description": "Enter a new connection string for the configured Azure Storage queues.",
+        "data": {
+          "connstring": "Connection String"
+        }
       }
     },
     "error": {
       "cannot_connect": "[%key:common::config_flow::error::cannot_connect%]",
       "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "queue_not_found": "A configured queue was not found",
       "unknown": "[%key:common::config_flow::error::unknown%]",
       "no_queue_configured": "At least one of receive queue name or send queue name must be set",
       "same_queue_name": "Receive queue name and send queue name must be different",
