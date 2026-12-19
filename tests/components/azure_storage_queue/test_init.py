@@ -1,5 +1,6 @@
 """Test Azure Storage Queue setup and entities."""
 
+from threading import get_ident
 from unittest.mock import AsyncMock, patch
 
 from azure.core.exceptions import (
@@ -8,6 +9,7 @@ from azure.core.exceptions import (
     ResourceNotFoundError,
     ServiceRequestError,
 )
+from azure.storage.queue.aio import QueueClient
 import pytest
 
 from homeassistant.const import STATE_UNKNOWN
@@ -24,6 +26,35 @@ from homeassistant.util.dt import utcnow
 from tests.common import MockConfigEntry, async_capture_events, async_fire_time_changed
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
+
+
+async def test_setup_client_construction_off_event_loop(
+    hass: HomeAssistant, azure_queue_server: tuple[str, list[str]]
+) -> None:
+    """Test setup creates the Azure client off-loop and uses it asynchronously."""
+    connstring, requests = azure_queue_server
+    data = {
+        "connstring": connstring,
+        "send_queuename": "outbox",
+        "acctname": "test",
+    }
+    entry = MockConfigEntry(domain="azure_storage_queue", data=data)
+    entry.add_to_hass(hass)
+    loop_thread = get_ident()
+    creation_threads: list[int] = []
+    create_client = QueueClient.from_connection_string
+
+    def create_on_thread(*, conn_str: str, queue_name: str) -> QueueClient:
+        creation_threads.append(get_ident())
+        return create_client(conn_str=conn_str, queue_name=queue_name)
+
+    with patch.object(QueueClient, "from_connection_string", new=create_on_thread):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+    assert len(creation_threads) == 1
+    assert creation_threads[0] != loop_thread
+    assert requests == ["/outbox?comp=metadata"]
 
 
 async def test_setup_and_unload(
@@ -44,7 +75,7 @@ async def test_setup_and_unload(
 async def test_malformed_connection_string(
     hass: HomeAssistant, mock_config_entry
 ) -> None:
-    """Test malformed connection strings raise a config entry error."""
+    """Test malformed connection strings request reauthentication."""
     from custom_components.azure_storage_queue import async_setup_entry  # noqa: PLC0415
 
     with (
@@ -52,7 +83,7 @@ async def test_malformed_connection_string(
             "custom_components.azure_storage_queue.QueueClient.from_connection_string",
             side_effect=ValueError,
         ),
-        pytest.raises(ConfigEntryError),
+        pytest.raises(ConfigEntryAuthFailed),
     ):
         await async_setup_entry(hass, mock_config_entry)
 
