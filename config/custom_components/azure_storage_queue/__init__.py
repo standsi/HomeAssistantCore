@@ -91,7 +91,9 @@ async def _async_create_queue_client(
             )
         )
     except ValueError as err:
-        raise ConfigEntryError("Malformed Azure Storage connection string") from err
+        raise ConfigEntryAuthFailed(
+            "Malformed Azure Storage connection string"
+        ) from err
 
     try:
         await queue_client.get_queue_properties()

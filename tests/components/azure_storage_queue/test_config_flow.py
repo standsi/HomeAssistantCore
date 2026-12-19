@@ -55,7 +55,7 @@ async def test_reauth_client_construction_off_event_loop(
     assert requests == ["/messages?comp=metadata"]
 
 
-async def test_form(hass: HomeAssistant) -> None:
+async def test_form(hass: HomeAssistant, mock_queue_client: MagicMock) -> None:
     """Test the user form and successful entry creation."""
     from custom_components.azure_storage_queue.const import DOMAIN  # noqa: PLC0415
 
@@ -67,9 +67,13 @@ async def test_form(hass: HomeAssistant) -> None:
     assert result["step_id"] == "user"
     assert result["errors"] == {}
 
-    result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], MOCK_CONFIG
-    )
+    with patch(
+        "custom_components.azure_storage_queue.config_flow.QueueClient.from_connection_string",
+        return_value=mock_queue_client,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], MOCK_CONFIG
+        )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "test: messages"
@@ -91,7 +95,9 @@ async def test_form_no_queue_configured(hass: HomeAssistant) -> None:
     assert result["errors"] == {"base": "no_queue_configured"}
 
 
-async def test_form_combined_send_receive_title(hass: HomeAssistant) -> None:
+async def test_form_combined_send_receive_title(
+    hass: HomeAssistant, mock_queue_client: MagicMock
+) -> None:
     """Test combined send+receive entries include both queues in title."""
     from custom_components.azure_storage_queue.const import DOMAIN  # noqa: PLC0415
 
@@ -100,7 +106,11 @@ async def test_form_combined_send_receive_title(hass: HomeAssistant) -> None:
     )
 
     data = {**MOCK_CONFIG, "send_queuename": "outbox"}
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], data)
+    with patch(
+        "custom_components.azure_storage_queue.config_flow.QueueClient.from_connection_string",
+        return_value=mock_queue_client,
+    ):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], data)
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "test: outbox / messages"
@@ -139,6 +149,144 @@ async def test_form_duplicate_receive_queue(hass: HomeAssistant) -> None:
 
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "duplicate_receive_queue"}
+
+
+@pytest.mark.parametrize(
+    ("exception", "error"),
+    [
+        pytest.param(ClientAuthenticationError(), "invalid_auth", id="auth"),
+        pytest.param(ResourceNotFoundError(), "queue_not_found", id="missing_queue"),
+        pytest.param(ServiceRequestError("offline"), "cannot_connect", id="network"),
+    ],
+)
+async def test_user_form_azure_error(
+    hass: HomeAssistant, exception: Exception, error: str
+) -> None:
+    """Test Azure errors keep the user on the setup form."""
+    result = await hass.config_entries.flow.async_init(
+        "azure_storage_queue", context={"source": config_entries.SOURCE_USER}
+    )
+    client = MagicMock()
+    client.get_queue_properties = AsyncMock(side_effect=exception)
+    client.close = AsyncMock()
+    with patch(
+        "custom_components.azure_storage_queue.config_flow.QueueClient.from_connection_string",
+        return_value=client,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], MOCK_CONFIG
+        )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+    assert not hass.config_entries.async_entries("azure_storage_queue")
+    client.close.assert_awaited_once()
+
+
+async def test_user_form_malformed_connection(hass: HomeAssistant) -> None:
+    """Test malformed credentials can be corrected before an entry is created."""
+    result = await hass.config_entries.flow.async_init(
+        "azure_storage_queue", context={"source": config_entries.SOURCE_USER}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**MOCK_CONFIG, "connstring": "garbage"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "invalid_auth"}
+    assert not hass.config_entries.async_entries("azure_storage_queue")
+
+
+async def test_reconfigure_queue(
+    hass: HomeAssistant, mock_queue_client: MagicMock
+) -> None:
+    """Test an existing entry can correct a queue without changing its identity."""
+    entry = MockConfigEntry(domain="azure_storage_queue", data=MOCK_CONFIG)
+    entry.add_to_hass(hass)
+    result = await entry.start_reconfigure_flow(hass)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+
+    mock_queue_client.get_queue_properties.side_effect = [ResourceNotFoundError(), None]
+    with (
+        patch(
+            "custom_components.azure_storage_queue.config_flow.QueueClient.from_connection_string",
+            return_value=mock_queue_client,
+        ),
+        patch.object(hass.config_entries, "async_reload", return_value=True),
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"queuename": "still-missing"}
+        )
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {"base": "queue_not_found"}
+        assert entry.data == MOCK_CONFIG
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"queuename": "corrected"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data == {**MOCK_CONFIG, "queuename": "corrected"}
+
+
+async def test_setup_malformed_connection_starts_reauth(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """Test malformed credentials on an existing entry start reauthentication."""
+    hass.config_entries.async_update_entry(
+        mock_config_entry, data={**MOCK_CONFIG, "connstring": "garbage"}
+    )
+    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    flows = hass.config_entries.flow.async_progress_by_handler("azure_storage_queue")
+    assert len(flows) == 1
+    assert flows[0]["step_id"] == "reauth_confirm"
+
+
+async def test_missing_queue_setup_can_be_reconfigured(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_queue_client: MagicMock,
+) -> None:
+    """Test a failed entry can be corrected and loaded without being recreated."""
+    mock_queue_client.get_queue_properties.side_effect = [
+        ResourceNotFoundError(),
+        None,
+        None,
+    ]
+    assert not await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    result = await mock_config_entry.start_reconfigure_flow(hass)
+    with patch(
+        "custom_components.azure_storage_queue.config_flow.QueueClient.from_connection_string",
+        return_value=mock_queue_client,
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"queuename": "corrected"}
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert mock_config_entry.data == {**MOCK_CONFIG, "queuename": "corrected"}
+    assert mock_config_entry.state is config_entries.ConfigEntryState.LOADED
+
+
+async def test_reconfigure_duplicate_receive_queue(hass: HomeAssistant) -> None:
+    """Test reconfiguration cannot duplicate another entry's receive queue."""
+    entry = MockConfigEntry(domain="azure_storage_queue", data=MOCK_CONFIG)
+    entry.add_to_hass(hass)
+    other_entry = MockConfigEntry(
+        domain="azure_storage_queue",
+        data={**MOCK_CONFIG, "queuename": "other"},
+    )
+    other_entry.add_to_hass(hass)
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"queuename": "other"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "duplicate_receive_queue"}
+    assert entry.data == MOCK_CONFIG
 
 
 @pytest.mark.parametrize(

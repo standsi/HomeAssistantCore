@@ -75,7 +75,7 @@ async def test_setup_and_unload(
 async def test_malformed_connection_string(
     hass: HomeAssistant, mock_config_entry
 ) -> None:
-    """Test malformed connection strings raise a config entry error."""
+    """Test malformed connection strings request reauthentication."""
     from custom_components.azure_storage_queue import async_setup_entry  # noqa: PLC0415
 
     with (
@@ -83,7 +83,7 @@ async def test_malformed_connection_string(
             "custom_components.azure_storage_queue.QueueClient.from_connection_string",
             side_effect=ValueError,
         ),
-        pytest.raises(ConfigEntryError),
+        pytest.raises(ConfigEntryAuthFailed),
     ):
         await async_setup_entry(hass, mock_config_entry)
 
