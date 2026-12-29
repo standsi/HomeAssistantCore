@@ -16,6 +16,11 @@ import probatio
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .const import ACCTNAME, CONNSTRING, DOMAIN, QUEUENAME, SEND_QUEUENAME
 
@@ -24,14 +29,22 @@ _LOGGER = logging.getLogger(__name__)
 #  adjust the data schema to the data that you need
 STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
-        probatio.Required(CONNSTRING): str,
+        probatio.Required(CONNSTRING): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        ),
         probatio.Optional(QUEUENAME): str,
         probatio.Optional(SEND_QUEUENAME): str,
         probatio.Required(ACCTNAME): str,
     }
 )
 
-REAUTH_DATA_SCHEMA = probatio.Schema({probatio.Required(CONNSTRING): str})
+REAUTH_DATA_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(CONNSTRING): TextSelector(
+            TextSelectorConfig(type=TextSelectorType.PASSWORD)
+        )
+    }
+)
 
 
 async def validate_input(
