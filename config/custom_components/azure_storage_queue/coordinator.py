@@ -11,7 +11,11 @@ from azure.core.exceptions import (
 from azure.storage.queue.aio import QueueClient
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    ConfigEntryAuthFailed,
+    DataUpdateCoordinator,
+    UpdateFailed,
+)
 
 from .const import (
     ATTR_CONFIG_ENTRY_ID,
@@ -56,8 +60,11 @@ class AzureStorageQueueCoordinator(DataUpdateCoordinator[dict | None]):
         """Dequeue the next message and fire an event for it, if any."""
         try:
             result = await dequeue_message(self.queue_client)
+        except ClientAuthenticationError as err:
+            raise ConfigEntryAuthFailed(
+                f"Authentication failed for Azure Storage Queue: {err}"
+            ) from err
         except (
-            ClientAuthenticationError,
             HttpResponseError,
             ServiceRequestError,
         ) as err:
