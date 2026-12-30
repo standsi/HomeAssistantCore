@@ -43,7 +43,18 @@ async def dequeue_message(queue_client: QueueClient) -> tuple[str, dict] | None:
         )
         payload = json.loads(decoded_content)
     except binascii.Error, ValueError, UnicodeDecodeError, json.JSONDecodeError:
-        _LOGGER.error("Queue message content is not valid JSON: %r", message.content)
+        _LOGGER.error(
+            "Queue message content is not valid JSON: %r, deleting from queue",
+            message.content,
+        )
+        payload = None
+
+    # ensure that only dicts are returned as payload
+    if payload is not None and not isinstance(payload, dict):
+        _LOGGER.error(
+            "Queue message content is not a JSON object: %r, deleting from queue",
+            message.content,
+        )
         payload = None
 
     try:
