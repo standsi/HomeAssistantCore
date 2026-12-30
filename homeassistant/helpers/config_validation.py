@@ -25,6 +25,9 @@ from uuid import UUID
 
 import probatio
 
+# probatio imports its codecs lazily, which would block the event loop on first use
+import probatio.codecs
+
 from homeassistant.const import (
     ATTR_AREA_ID,
     ATTR_DEVICE_ID,
